@@ -41,7 +41,7 @@ input, select, textarea, button { font-family: inherit; font-size: 16px; }
 <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
 <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
 <script>
-console.log('🚀 신화ERP v3 - 빌드: 20260709-fix3');
+console.log('🚀 신화ERP v3 - 빌드: 20261208-stock');
 const normalizeImgUrl = url => {
   if (!url || !String(url).trim()) return '';
   let u = String(url).trim();
@@ -1766,17 +1766,19 @@ const Modal = ({
   title,
   onClose,
   children,
-  wide = false
+  wide = false,
+  persist = false
 }) => {
   useEffect(() => {
+    if (persist) return;
     const fn = e => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
-  }, [onClose]);
+  }, [onClose, persist]);
   return /*#__PURE__*/React.createElement(Backdrop, {
-    onClose,
+    onClose: persist ? () => {} : onClose,
     style: {
       background: 'rgba(15,23,42,.5)',
       backdropFilter: 'blur(3px)',
@@ -2225,7 +2227,12 @@ function App() {
             } catch (e) { console.error(e); }
           }
         }
-        if (st.length > 0) setStocks(st.map(fromDB.stock));
+        if (st.length > 0) setStocks(prev => {
+          const remote = st.map(fromDB.stock);
+          const ids = new Set(remote.map(s => String(s.id)));
+          const pending = (prev || []).filter(s => s && !ids.has(String(s.id)) && Date.now() - Number(s.id) < 180000);
+          return pending.length ? remote.concat(pending) : remote;
+        });
         if (sa.length > 0) setSales(sa.map(fromDB.sale));
         if (pu.length > 0) setPurchases(pu.map(fromDB.purchase));
         if (re.length > 0) setReceipts(re.map(fromDB.receipt));
@@ -2408,7 +2415,17 @@ function App() {
             if (msg.event === 'INSERT' || msg.event === 'UPDATE' || msg.event === 'DELETE') {
               // 변경 감지 시 해당 테이블 전체 다시 로드
               sb.get(name).then(data => {
-                if (data && data.length > 0) setter(data.map(conv));
+                if (!data || data.length === 0) return;
+                if (name === 'erp_stocks') {
+                  setter(prev => {
+                    const remote = data.map(conv);
+                    const ids = new Set(remote.map(s => String(s.id)));
+                    const pending = (prev || []).filter(s => s && !ids.has(String(s.id)) && Date.now() - Number(s.id) < 180000);
+                    return pending.length ? remote.concat(pending) : remote;
+                  });
+                  return;
+                }
+                setter(data.map(conv));
               }).catch(() => {});
             }
           } catch (err) { console.error(err); }
@@ -2424,7 +2441,12 @@ function App() {
         const [sa, pu, st, re, pa, qu, sc] = await Promise.all([sb.get('erp_sales'), sb.get('erp_purchases'), sb.get('erp_stocks'), sb.get('erp_receipts'), sb.get('erp_payments'), sb.get('erp_quotes'), sb.get('erp_schedules')]);
         if (sa.length > 0) setSales(sa.map(fromDB.sale));
         if (pu.length > 0) setPurchases(pu.map(fromDB.purchase));
-        if (st.length > 0) setStocks(st.map(fromDB.stock));
+        if (st.length > 0) setStocks(prev => {
+          const remote = st.map(fromDB.stock);
+          const ids = new Set(remote.map(s => String(s.id)));
+          const pending = (prev || []).filter(s => s && !ids.has(String(s.id)) && Date.now() - Number(s.id) < 180000);
+          return pending.length ? remote.concat(pending) : remote;
+        });
         if (re.length > 0) setReceipts(re.map(fromDB.receipt));
         if (pa.length > 0) setPayments(pa.map(fromDB.payment));
         if (qu.length > 0) setQuotes(qu.map(fromDB.quote));
@@ -5957,8 +5979,12 @@ function StockPage() {
     };
     setStocks(prev => [...prev, newStock]);
     syncDB.stock(newStock);
-    setModal(null);
-    showToast(`✅ ${modal === 'in' ? '입고' : '출고'} 등록 완료!`);
+    setForm(f => ({
+      ...f,
+      qty: '',
+      note: ''
+    }));
+    showToast(`✅ ${modal === 'in' ? '입고' : '출고'} 등록됨. 창은 유지됩니다`, '#15803d');
   };
   const printDoc = (type, stock) => {
     const p = products.find(x => x.id === stock.productId);
@@ -6205,11 +6231,11 @@ function StockPage() {
       }
     }, tout)))
   })), /*#__PURE__*/React.createElement(Card, null, /*#__PURE__*/React.createElement(CardHead, {
-    left: (dateFrom || dateTo) ? `\uC785\uCD9C\uACE0 \uC774\uB825 (${filteredStockHistory.length}\uAC74)` : "\uC785\uCD9C\uACE0 \uC774\uB825 (\uCD5C\uADFC 20\uAC74)"
+    left: `\uC785\uCD9C\uACE0 \uC774\uB825 (${filteredStockHistory.length}\uAC74)`
   }), /*#__PURE__*/React.createElement(Tbl, {
     heads: ['날짜', '구분', '상품', '수량', '단가', '거래처', '문서'],
     empty: "\uC785\uCD9C\uACE0 \uB0B4\uC5ED\uC774 \uC5C6\uC2B5\uB2C8\uB2E4",
-    rows: (dateFrom || dateTo ? filteredStockHistory : filteredStockHistory.slice(0, 20)).map((s, i) => {
+    rows: filteredStockHistory.map((s, i) => {
       const p = products.find(x => x.id === s.productId);
       return /*#__PURE__*/React.createElement("tr", {
         key: s.id,
@@ -6688,8 +6714,12 @@ function StockPage() {
       color: "outline"
     }, "\uB2EB\uAE30"))));
   })(), modal && modal !== 'bulk' && /*#__PURE__*/React.createElement(Modal, {
-    title: modal === 'in' ? '📥 입고 등록' : '📤 출고 등록',
-    onClose: () => setModal(null)
+    title: (modal === 'in' ? '📥 입고 등록' : '📤 출고 등록') + (editingStockId ? ' 수정' : ''),
+    persist: true,
+    onClose: () => {
+      setModal(null);
+      setEditingStockId(null);
+    }
   }, /*#__PURE__*/React.createElement(Grid2, null, /*#__PURE__*/React.createElement(FG, {
     label: "\uB0A0\uC9DC"
   }, /*#__PURE__*/React.createElement(Input, {
@@ -7177,7 +7207,28 @@ function ProductSelect({
   const [query, setQuery] = useState(value || '');
   const [filterBrand, setFilterBrand] = useState('');
   const [filterCat, setFilterCat] = useState('');
-  const ref = useState(null);
+  const anchorRef = React.useRef(null);
+  const [menuPos, setMenuPos] = useState(null);
+  const placeMenu = () => {
+    const el = anchorRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const width = Math.max(r.width, 280);
+    let left = r.left;
+    if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+    setMenuPos({ top: Math.min(r.bottom + 4, window.innerHeight - 80), left, width });
+  };
+  useEffect(() => {
+    if (!open) return;
+    placeMenu();
+    const onMove = () => placeMenu();
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    return () => {
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
+    };
+  }, [open, query, filterBrand, filterCat]);
   // 안전성: products가 undefined여도 빈 배열로 처리
   const safeProducts = Array.isArray(products) ? products : [];
   // 사용 안함 상품 필터링 + 최근 등록순 정렬 (id 역순)
@@ -7206,6 +7257,7 @@ function ProductSelect({
     setOpen(false);
   };
   return /*#__PURE__*/React.createElement("div", {
+    ref: anchorRef,
     style: {
       position: 'relative'
     }
@@ -7258,17 +7310,18 @@ function ProductSelect({
       fontSize: 12,
       color: '#475569'
     }
-  }, "\u25BC")), open && /*#__PURE__*/React.createElement("div", {
+  }, "\u25BC")), open && menuPos && ReactDOM.createPortal(/*#__PURE__*/React.createElement("div", {
+    onMouseDown: e => e.preventDefault(),
     style: {
-      position: 'absolute',
-      top: 'calc(100% + 4px)',
-      left: 0,
-      right: 0,
+      position: 'fixed',
+      top: menuPos.top,
+      left: menuPos.left,
+      width: menuPos.width,
       background: '#fff',
       border: '1.5px solid #2563eb',
       borderRadius: 10,
-      boxShadow: '0 8px 24px rgba(0,0,0,.12)',
-      zIndex: 999,
+      boxShadow: '0 8px 24px rgba(0,0,0,.18)',
+      zIndex: 5000,
       maxHeight: 420,
       overflowY: 'auto'
     }
@@ -7337,7 +7390,7 @@ function ProductSelect({
         marginTop: 2
       }
     }, "\uC7AC\uACE0: ", stock, "\uAC1C");
-  })())))));
+  })())))), document.body));
 }
 function SalesPage() {
   const {
